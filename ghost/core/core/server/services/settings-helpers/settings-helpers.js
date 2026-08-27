@@ -11,12 +11,14 @@ const messages = {
 };
 
 class SettingsHelpers {
-    constructor({settingsCache, urlUtils, config, labs, limitService}) {
+    constructor({settingsCache, urlUtils, config, labs, limitService, fetchFn = fetch}) {
         this.settingsCache = settingsCache;
         this.urlUtils = urlUtils;
         this.config = config;
         this.labs = labs;
         this.limitService = limitService;
+        this.fetchFn = fetchFn;
+        this._socialWebSubdirectoryProbeResult = false;
     }
 
     isMembersEnabled() {
@@ -250,10 +252,21 @@ class SettingsHelpers {
             return false;
         }
 
-        // Social web (ActivityPub) currently does not support Ghost sites hosted on a subdirectory, e.g. https://example.com/blog/
+        // Social web (ActivityPub) normally isn't available for a subdirectory
+        // install, because WebFinger discovery must resolve at the bare domain
+        // root (RFC 7033) - but an operator can carve out root-level routing to
+        // Ghost anyway (reverse proxy / CDN rules) without changing Ghost's own
+        // configured site URL. Rather than refuse unconditionally, probe for it:
+        // only allow the feature once a live fetch of the domain-root webfinger
+        // endpoint actually succeeds. The probe result is cached and refreshed
+        // in the background (see probeSocialWebSubdirectory) so this check stays
+        // synchronous.
         const subdirectory = this.urlUtils.getSubdir();
-        if (subdirectory) {
-            debug('Social web is not available for Ghost sites hosted on a subdirectory');
+        if (subdirectory && !this._socialWebSubdirectoryProbeResult) {
+            debug('Social web on a subdirectory install requires a passing webfinger probe');
+            this.probeSocialWebSubdirectory().catch((err) => {
+                debug(`Social web subdirectory probe failed: ${err}`);
+            });
             return false;
         }
 
@@ -267,6 +280,29 @@ class SettingsHelpers {
         }
 
         return true;
+    }
+
+    /**
+     * For a subdirectory install, probes the domain root's WebFinger endpoint
+     * and caches whether it actually resolves through to this Ghost instance.
+     * isSocialWebEnabled() reads the cached result rather than awaiting this
+     * directly, since it must stay synchronous for its callers.
+     *
+     * @returns {Promise<boolean>}
+     */
+    async probeSocialWebSubdirectory() {
+        const siteUrl = new URL(this.urlUtils.getSiteUrl());
+        const probeUrl = `${siteUrl.protocol}//${siteUrl.host}/.well-known/webfinger?resource=acct:index@${siteUrl.hostname}`;
+
+        try {
+            const response = await this.fetchFn(probeUrl);
+            this._socialWebSubdirectoryProbeResult = Boolean(response && response.ok);
+        } catch (err) {
+            debug(`Social web subdirectory probe request failed: ${err}`);
+            this._socialWebSubdirectoryProbeResult = false;
+        }
+
+        return this._socialWebSubdirectoryProbeResult;
     }
 
     /**

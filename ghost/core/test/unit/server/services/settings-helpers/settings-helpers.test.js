@@ -301,13 +301,78 @@ describe('Settings Helpers', function () {
             assert.equal(isEnabled, false);
         });
 
-        it('returns false when the site is hosted on a subdirectory', function () {
+        it('returns false when the site is hosted on a subdirectory and no probe has run yet', function () {
             urlUtils.getSubdir.returns('blog');
 
-            const settingsHelpers = new SettingsHelpers({settingsCache, config, urlUtils, labs, limitService});
+            const settingsHelpers = new SettingsHelpers({
+                settingsCache,
+                config,
+                urlUtils,
+                labs,
+                limitService
+            });
             const isEnabled = settingsHelpers.isSocialWebEnabled();
 
             assert.equal(isEnabled, false);
+        });
+
+        it('returns true when the site is hosted on a subdirectory but a probe already confirmed webfinger is reachable at the domain root', function () {
+            urlUtils.getSubdir.returns('blog');
+
+            const settingsHelpers = new SettingsHelpers({
+                settingsCache,
+                config,
+                urlUtils,
+                labs,
+                limitService
+            });
+            settingsHelpers._socialWebSubdirectoryProbeResult = true;
+
+            const isEnabled = settingsHelpers.isSocialWebEnabled();
+
+            assert.equal(isEnabled, true);
+        });
+
+        it('probeSocialWebSubdirectory caches a successful webfinger fetch', async function () {
+            urlUtils.getSiteUrl.returns('http://example.com/blog/');
+            urlUtils.getSubdir.returns('blog');
+            const fetchStub = sinon.stub().resolves({ok: true});
+
+            const settingsHelpers = new SettingsHelpers({
+                settingsCache,
+                config,
+                urlUtils,
+                labs,
+                limitService,
+                fetchFn: fetchStub
+            });
+
+            await settingsHelpers.probeSocialWebSubdirectory();
+
+            assert.equal(settingsHelpers._socialWebSubdirectoryProbeResult, true);
+            sinon.assert.calledWith(
+                fetchStub,
+                'http://example.com/.well-known/webfinger?resource=acct:index@example.com'
+            );
+        });
+
+        it('probeSocialWebSubdirectory caches a failed webfinger fetch as false', async function () {
+            urlUtils.getSiteUrl.returns('http://example.com/blog/');
+            urlUtils.getSubdir.returns('blog');
+            const fetchStub = sinon.stub().resolves({ok: false});
+
+            const settingsHelpers = new SettingsHelpers({
+                settingsCache,
+                config,
+                urlUtils,
+                labs,
+                limitService,
+                fetchFn: fetchStub
+            });
+
+            await settingsHelpers.probeSocialWebSubdirectory();
+
+            assert.equal(settingsHelpers._socialWebSubdirectoryProbeResult, false);
         });
 
         it('returns false if the site is hosted on a localhost or IP address in production', function () {
