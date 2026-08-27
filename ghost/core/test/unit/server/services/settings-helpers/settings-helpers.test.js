@@ -375,6 +375,25 @@ describe('Settings Helpers', function () {
             assert.equal(settingsHelpers._socialWebSubdirectoryProbeResult, false);
         });
 
+        it('probeSocialWebSubdirectory caches a rejected/thrown fetch as false without throwing', async function () {
+            urlUtils.getSiteUrl.returns('http://example.com/blog/');
+            urlUtils.getSubdir.returns('blog');
+            const fetchStub = sinon.stub().rejects(new Error('network error'));
+
+            const settingsHelpers = new SettingsHelpers({
+                settingsCache,
+                config,
+                urlUtils,
+                labs,
+                limitService,
+                fetchFn: fetchStub
+            });
+
+            await assert.doesNotReject(settingsHelpers.probeSocialWebSubdirectory());
+
+            assert.equal(settingsHelpers._socialWebSubdirectoryProbeResult, false);
+        });
+
         it('returns false if the site is hosted on a localhost or IP address in production', function () {
             urlUtils.getSiteUrl.returns('http://localhost:2368');
             sinon.stub(process.env, 'NODE_ENV').value('production');

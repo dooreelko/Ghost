@@ -19,6 +19,7 @@ class SettingsHelpers {
         this.limitService = limitService;
         this.fetchFn = fetchFn;
         this._socialWebSubdirectoryProbeResult = false;
+        this._socialWebSubdirectoryProbeInFlight = null;
     }
 
     isMembersEnabled() {
@@ -258,13 +259,19 @@ class SettingsHelpers {
         // Ghost anyway (reverse proxy / CDN rules) without changing Ghost's own
         // configured site URL. Rather than refuse unconditionally, probe for it:
         // only allow the feature once a live fetch of the domain-root webfinger
-        // endpoint actually succeeds. The probe result is cached and refreshed
-        // in the background (see probeSocialWebSubdirectory) so this check stays
-        // synchronous.
+        // endpoint actually succeeds. The probe result is a one-way latch: once
+        // it succeeds it is cached permanently and no further probes are fired
+        // (see probeSocialWebSubdirectory), so this check stays synchronous.
         const subdirectory = this.urlUtils.getSubdir();
         if (subdirectory && !this._socialWebSubdirectoryProbeResult) {
             debug('Social web on a subdirectory install requires a passing webfinger probe');
-            this.probeSocialWebSubdirectory().catch((err) => {
+            // Guard against concurrent settings reads each kicking off their own
+            // probe fetch: only one probe runs at a time, and callers arriving
+            // while it's in flight just reuse the same pending promise.
+            this._socialWebSubdirectoryProbeInFlight = this._socialWebSubdirectoryProbeInFlight || this.probeSocialWebSubdirectory().finally(() => {
+                this._socialWebSubdirectoryProbeInFlight = null;
+            });
+            this._socialWebSubdirectoryProbeInFlight.catch((err) => {
                 debug(`Social web subdirectory probe failed: ${err}`);
             });
             return false;
